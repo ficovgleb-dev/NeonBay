@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#08111c">
+<title>NeonBay — iPhone playable prototype</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#101b28;color:#fff;font-family:system-ui,-apple-system,sans-serif;touch-action:none}canvas{display:block;width:100%;height:100%}
+#hud{position:fixed;inset:0;pointer-events:none}.top{position:absolute;top:max(12px,env(safe-area-inset-top));left:12px;right:12px;display:flex;justify-content:space-between;align-items:start}
+.brand,.status{background:#071321d9;border:1px solid #ffffff30;border-radius:12px;padding:9px 12px;backdrop-filter:blur(8px)}.brand b{display:block;letter-spacing:2px}.brand small{font-size:9px;color:#8fb4ca;letter-spacing:1px}.pill{pointer-events:auto;color:#fff;background:#102338e8;border:1px solid #ffffff55;border-radius:11px;padding:10px;font-weight:800}
+.status{position:absolute;top:72px;left:12px;font-size:11px;color:#c9e6f4}.hint{position:absolute;top:72px;right:12px;max-width:48%;text-align:right;font-size:11px;color:#e1edf6;text-shadow:0 2px 4px #000}
+#stick{position:absolute;left:20px;bottom:max(28px,env(safe-area-inset-bottom));width:132px;height:132px;border-radius:50%;border:1px solid #d9efff77;background:#d5efff20;pointer-events:auto;touch-action:none}#nub{position:absolute;left:39px;top:39px;width:54px;height:54px;border-radius:50%;background:#c9edff66;border:1px solid #fff9}
+.actions{position:absolute;right:14px;bottom:max(25px,env(safe-area-inset-bottom));display:grid;grid-template-columns:repeat(2,64px);gap:10px;pointer-events:auto}.act{width:64px;height:64px;border-radius:50%;background:#0b1b2ddd;color:#fff;border:1px solid #ffffff80;font-size:10px;font-weight:900;touch-action:none}.act.primary{background:#087f9a}
+#overlay{position:absolute;inset:0;display:grid;place-items:center;background:linear-gradient(#07111bd9,#07111b99);pointer-events:auto}.panel{width:min(88vw,390px);padding:24px;border-radius:22px;border:1px solid #ffffff35;background:#091727f2;text-align:center;box-shadow:0 18px 70px #0009}.panel h1{margin:0;font-size:30px;letter-spacing:4px}.panel p{font-size:13px;color:#b9cddd;line-height:1.5}#play{width:100%;padding:15px;border:0;border-radius:13px;background:linear-gradient(120deg,#0da7b7,#286fd1);color:white;font-weight:900;font-size:15px;touch-action:manipulation}.sub{font-size:10px;color:#89a9bd;margin-top:12px}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud">
+ <div class="top"><div class="brand"><b>NEONBAY</b><small>OPEN CITY • BUILD 0.2</small></div><button class="pill" id="cam">КАМЕРА: 3 ЛИЦО</button></div>
+ <div class="status" id="status">ПЕШКОМ • NEON BAY</div><div class="hint" id="hint">Подойди к синей машине и нажми «Войти»</div>
+ <div id="stick"><div id="nub"></div></div>
+ <div class="actions"><button class="act" id="enter">ВОЙТИ</button><button class="act primary" id="gas">ГАЗ</button><button class="act" id="brake">ТОРМОЗ</button><button class="act" id="jump">ПРЫЖОК</button></div>
+ <div id="overlay"><div class="panel"><h1>NEONBAY</h1><div style="font-size:11px;color:#36cce0;letter-spacing:3px">CITY LIFE • DRIVE • EXPLORE</div><p>Исследуй город пешком, садись в машину и прокатись по улицам.</p><button id="play">НАЧАТЬ ИГРУ</button><div class="sub">Версия без внешних библиотек • управление касанием</div></div></div>
+</div>
+<script>
+(()=>{
+'use strict';
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const $=id=>document.getElementById(id);
+let W=0,H=0,dpr=1,playing=false,driving=false,first=false,heading=0,px=0,pz=0,carX=3,carZ=12,carA=Math.PI,speed=0,jump=0;
+let mx=0,my=0,gas=false,brake=false,keys={};
+const buildings=[];
+for(let x=-5;x<=5;x++)for(let z=-5;z<=5;z++){if(!x||!z)continue;let h=12+((Math.abs(x*19+z*13)*11)%32);buildings.push({x:x*30,z:z*30,w:12+(Math.abs(x+z)%3)*3,d:12+(Math.abs(x*z)%3)*3,h,c:['#506a7b','#657986','#8b7b70','#42596a','#73858a'][Math.abs(x*3+z*7)%5]})}
+function resize(){dpr=Math.min(devicePixelRatio||1,1.5);W=innerWidth;H=innerHeight;canvas.width=W*dpr;canvas.height=H*dpr;canvas.style.width=W+'px';canvas.style.height=H+'px';ctx.setTransform(dpr,0,0,dpr,0,0)}addEventListener('resize',resize);resize();
+function project(x,y,z){let a=driving?carA:heading,ox=driving?carX:px,oz=driving?carZ:pz;let dx=x-ox,dz=z-oz;let ca=Math.cos(a),sa=Math.sin(a);let rx=dx*ca-dz*sa,rz=dx*sa+dz*ca;let depth=rz+18;if(first)depth+=8;let f=H*.9/(depth+8);return {x:W/2+rx*f,y:H*.53+(1.6-y)*f,scale:f,depth}}
+function poly(points,fill){ctx.fillStyle=fill;ctx.beginPath();points.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));ctx.closePath();ctx.fill()}
+function line(x1,y1,x2,y2,color,width=1){ctx.strokeStyle=color;ctx.lineWidth=width;ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke()}
+function drawBuilding(b){let p=project(b.x,0,b.z),q=project(b.x,b.h,b.z);if(p.depth<2)return;let s=Math.max(.15,p.scale);let w=b.w*s*1.1,d=b.d*s*.55,h=(p.y-q.y);if(p.x+w<-30||p.x-w>W+30)return;poly([{x:p.x-w/2,y:p.y},{x:p.x+w/2,y:p.y},{x:p.x+w/2,y:q.y},{x:p.x-w/2,y:q.y}],b.c);poly([{x:p.x+w/2,y:p.y},{x:p.x+w/2+d,y:p.y-d*.35},{x:p.x+w/2+d,y:q.y-d*.35},{x:p.x+w/2,y:q.y}], '#263c4b');poly([{x:p.x-w/2,y:q.y},{x:p.x+w/2,y:q.y},{x:p.x+w/2+d,y:q.y-d*.35},{x:p.x-w/2+d,y:q.y-d*.35}], '#91a5a9');let rows=Math.min(9,Math.floor(h/10));for(let r=1;r<rows;r++)for(let c=0;c<3;c++){let xx=p.x-w/2+(c+.5)*w/3,yy=p.y-r*h/rows;ctx.fillStyle='#9bd5df';ctx.globalAlpha=.6;ctx.fillRect(xx-w*.08,yy-h*.04,Math.max(1,w*.12),Math.max(1,h*.035));ctx.globalAlpha=1}}
+function drawCar(x,z,a,color,scale=1){let p=project(x,0,z);if(p.depth<2)return;let s=p.scale*scale,w=2.2*s*1.5,l=4*s*1.4;ctx.save();ctx.translate(p.x,p.y);ctx.rotate(-a*.18);ctx.fillStyle='#0007';ctx.fillRect(-w*.6, -l*.15,w*1.2,l*.8);ctx.fillStyle=color;ctx.beginPath();ctx.moveTo(-w/2,0);ctx.lineTo(-w*.43,-l*.68);ctx.lineTo(w*.43,-l*.68);ctx.lineTo(w/2,0);ctx.closePath();ctx.fill();ctx.fillStyle='#183d50';ctx.beginPath();ctx.moveTo(-w*.32,-l*.15);ctx.lineTo(-w*.25,-l*.58);ctx.lineTo(w*.25,-l*.58);ctx.lineTo(w*.32,-l*.15);ctx.fill();ctx.fillStyle='#ffe9b0';ctx.fillRect(-w*.42,-l*.05,w*.18,Math.max(1,s*.14));ctx.fillRect(w*.24,-l*.05,w*.18,Math.max(1,s*.14));ctx.restore()}
+function render(){let sky=ctx.createLinearGradient(0,0,0,H);sky.addColorStop(0,'#527c9c');sky.addColorStop(.58,'#b5c5c2');sky.addColorStop(1,'#34434a');ctx.fillStyle=sky;ctx.fillRect(0,0,W,H);
+let horizon=H*.55;ctx.fillStyle='#687c76';ctx.fillRect(0,horizon,W,H-horizon);
+let roadPts=[project(-9,0,-500),project(9,0,-500),project(9,0,500),project(-9,0,500)];poly(roadPts,'#252d36');
+for(let z=-500;z<500;z+=12){let a=project(-.12,.03,z),b=project(.12,.03,z+5);line(a.x,a.y,b.x,b.y,'#d7cba4',Math.max(1,a.scale*.18))}
+for(let x=-200;x<=200;x+=30){let a=project(x,0,-500),b=project(x,0,500);line(a.x,a.y,b.x,b.y,'#687b73',1)}
+buildings.slice().sort((a,b)=>project(b.x,0,b.z).depth-project(a.x,0,a.z).depth).forEach(drawBuilding);
+drawCar(carX,carZ,carA,'#1679b9',1);
+for(let i=0;i<5;i++)drawCar(-8-i*4,10,Math.PI,['#303a43','#9c3440','#b9bec2','#246b56','#c68b38'][i],.85);
+if(!driving){let p=project(px,0,pz);if(p.depth>0){ctx.fillStyle='#132a3c';ctx.fillRect(p.x-6*p.scale,p.y-22*p.scale,12*p.scale,20*p.scale);ctx.fillStyle='#d5a17d';ctx.beginPath();ctx.arc(p.x,p.y-27*p.scale,5*p.scale,0,Math.PI*2);ctx.fill()}}
+requestAnimationFrame(render)}
+function update(dt){let x=mx+(keys.d?1:0)-(keys.a?1:0),y=my+(keys.s?1:0)-(keys.w?1:0);
+if(driving){speed+=(gas||keys.w?19:0)*dt;speed-=(brake||keys.s?28:0)*dt;speed*=Math.pow(.985,dt*60);speed=Math.max(-8,Math.min(28,speed));carA-=x*dt*Math.min(1,Math.abs(speed)/7)*1.3;carX+=Math.sin(carA)*speed*dt;carZ+=Math.cos(carA)*speed*dt;carX=Math.max(-140,Math.min(140,carX));carZ=Math.max(-140,Math.min(140,carZ))}
+else{heading-=x*dt*2;px+=Math.sin(heading)*y*dt*7; pz+=Math.cos(heading)*y*dt*7;px=Math.max(-140,Math.min(140,px));pz=Math.max(-140,Math.min(140,pz));if(jump>0)jump=Math.max(0,jump-14*dt)}
+}
+let last=performance.now();function loop(t){let dt=Math.min(.04,(t-last)/1000);last=t;if(playing)update(dt);requestAnimationFrame(loop)}requestAnimationFrame(loop);requestAnimationFrame(render);
+function setMode(){$('status').textContent=driving?'ЗА РУЛЁМ • NEON BAY':'ПЕШКОМ • NEON BAY';$('hint').textContent=driving?'Газ / тормоз справа • Войти — выйти':'Подойди к синей машине и нажми «Войти»';$('gas').style.opacity=driving?'1':'.45';$('brake').style.opacity=driving?'1':'.45';$('jump').style.opacity=driving?'.35':'1'}
+$('play').addEventListener('click',()=>{$('overlay').style.display='none';playing=true;setMode()});
+$('cam').addEventListener('click',()=>{first=!first;$('cam').textContent=first?'КАМЕРА: 1 ЛИЦО':'КАМЕРА: 3 ЛИЦО'});
+$('enter').addEventListener('pointerdown',e=>{e.preventDefault();if(driving){driving=false;px=carX+3;pz=carZ;speed=0}else if(Math.hypot(px-carX,pz-carZ)<20)driving=true;else $('hint').textContent='Подойди ближе к синей машине';setMode()});
+function hold(id,prop){let el=$(id);el.addEventListener('pointerdown',e=>{e.preventDefault();el.setPointerCapture(e.pointerId);if(prop==='jump'){if(!driving)jump=1}else window[prop]=true});['pointerup','pointercancel','lostpointercapture'].forEach(ev=>el.addEventListener(ev,()=>{if(prop!=='jump')window[prop]=false}))}hold('gas','gas');hold('brake','brake');hold('jump','jump');
+const stick=$('stick'),nub=$('nub');let pointer=null;stick.addEventListener('pointerdown',e=>{pointer=e.pointerId;stick.setPointerCapture(pointer);move(e)});stick.addEventListener('pointermove',e=>{if(e.pointerId===pointer)move(e)});function move(e){let r=stick.getBoundingClientRect(),dx=e.clientX-r.left-r.width/2,dy=e.clientY-r.top-r.height/2,k=Math.min(1,54/(Math.hypot(dx,dy)||1));mx=dx/54;my=dy/54;nub.style.transform=`translate(${dx*k}px,${dy*k}px)`}function end(e){if(e.pointerId===pointer){pointer=null;mx=my=0;nub.style.transform=''}}stick.addEventListener('pointerup',end);stick.addEventListener('pointercancel',end);
+addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;if(e.key.toLowerCase()==='e')$('enter').click()});addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+setMode();
+})();
+</script>
+</body></html>
